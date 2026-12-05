@@ -192,12 +192,13 @@ function drawDetail() {
             <h2 class="dp__team" id="dpTeam">${esc(p.team_name)}</h2>
             <p class="dp__center">${esc(centerName(p.center_id))}</p>
             ${p.members.length ? `<ul class="dp__members" aria-label="팀원">${p.members.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
-            <div>
+            <div style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap">
               <button class="pl-cheer" aria-pressed="${cheered}" id="cheer" ${S.open ? '' : 'disabled'}>
                 ${ICON.heart}<span id="cheerTxt">${cheered ? '응원했어요' : '응원해요'}</span>
                 <span class="pl-cheer__count" id="cheerN">${p.cheer_count}</span>
                 <span class="pl-cheer__pop" aria-hidden="true">${ICON.heart}</span>
               </button>
+              ${S.open ? '<button class="pl-btn pl-btn--ghost pl-btn--sm" id="editP">계획서 고치기</button>' : ''}
             </div>
           </div>
           <div class="dp__sec">
@@ -232,6 +233,7 @@ function drawDetail() {
   $('#close').onclick = () => { location.hash = '#/'; };
   $('#scrim').addEventListener('click', (e) => { if (e.target.id === 'scrim') location.hash = '#/'; });
   $('#cheer').onclick = () => toggleCheer($('#cheer'));
+  if ($('#editP')) $('#editP').onclick = () => pinDialog('project', p);
   if (S.open) bindCommentForm();
   show();
   $('#close').focus();
@@ -334,17 +336,22 @@ async function toggleCheer(btn) {
   if (on) btn.classList.add('is-popping');
 }
 
-// 비밀번호 작은 창 (댓글 수정·삭제)
+// 비밀번호 작은 창 — 댓글 고치기(edit) · 댓글 지우기(delete) · 계획서 고치기(project)
 function pinDialog(mode, c) {
+  const T = {
+    edit: { title: '댓글 고치기', label: '댓글 쓸 때 정한 비밀번호 4자리', go: '고친 내용 저장', cls: 'pl-btn--primary' },
+    delete: { title: '댓글을 지울까요?', label: '댓글 쓸 때 정한 비밀번호 4자리', go: '지우기', cls: 'pl-btn--danger' },
+    project: { title: '계획서 고치기', label: '계획서 올릴 때 정한 수정 비밀번호 4자리', go: '고치러 가기', cls: 'pl-btn--primary' },
+  }[mode];
   const wrap = document.createElement('div');
   wrap.className = 'pl pl-scrim'; wrap.style.zIndex = 70;
   wrap.innerHTML = `
     <form class="pl-dialog mini" role="dialog" aria-modal="true" aria-labelledby="pinT" novalidate>
-      <h2 id="pinT">${mode === 'edit' ? '댓글 고치기' : '댓글을 지울까요?'}</h2>
+      <h2 id="pinT">${T.title}</h2>
       ${mode === 'edit' ? `<div class="pl-field"><label class="pl-field__label" for="pinBody">내용</label>
         <textarea class="pl-textarea" id="pinBody" rows="3" maxlength="300">${esc(c.body)}</textarea></div>` : ''}
       <div class="pl-field">
-        <span class="pl-field__label" id="pinL">댓글 쓸 때 정한 비밀번호 4자리</span>
+        <span class="pl-field__label" id="pinL">${T.label}</span>
         <div class="pl-pin" role="group" aria-labelledby="pinL">
           ${[1, 2, 3, 4].map((i) => `<input inputmode="numeric" maxlength="1" aria-label="${i}번째 숫자" autocomplete="off">`).join('')}
         </div>
@@ -352,7 +359,7 @@ function pinDialog(mode, c) {
       </div>
       <div class="mini__foot">
         <button type="button" class="pl-btn pl-btn--secondary" id="pinNo">취소</button>
-        <button type="submit" class="pl-btn ${mode === 'edit' ? 'pl-btn--primary' : 'pl-btn--danger'}" id="pinGo">${mode === 'edit' ? '고친 내용 저장' : '지우기'}</button>
+        <button type="submit" class="pl-btn ${T.cls}" id="pinGo">${T.go}</button>
       </div>
       <button type="button" class="pl-dialog__close" aria-label="닫기" id="pinX">${ICON.x}</button>
     </form>`;
@@ -372,104 +379,72 @@ function pinDialog(mode, c) {
     const err = wrap.querySelector('#pinErr');
     if (!/^\d{4}$/.test(pin)) { err.textContent = '숫자 4자리를 모두 넣어 주세요.'; err.hidden = false; return; }
     const go = wrap.querySelector('#pinGo'); go.disabled = true;
-    const { error } = mode === 'edit'
-      ? await sb.rpc('edit_comment', { p_id: c.id, p_pin: pin, p_body: wrap.querySelector('#pinBody').value.trim() })
-      : await sb.rpc('delete_comment', { p_id: c.id, p_pin: pin });
+    let res;
+    if (mode === 'edit') res = await sb.rpc('edit_comment', { p_id: c.id, p_pin: pin, p_body: wrap.querySelector('#pinBody').value.trim() });
+    else if (mode === 'delete') res = await sb.rpc('delete_comment', { p_id: c.id, p_pin: pin });
+    else res = await sb.rpc('get_project_for_edit', { p_id: c.id, p_pin: pin });
     go.disabled = false;
-    if (error) { err.textContent = errMsg(error); err.hidden = false; cells.forEach((x) => { x.value = ''; }); cells[0].focus(); return; }
+    if (res.error) { err.textContent = errMsg(res.error); err.hidden = false; cells.forEach((x) => { x.value = ''; }); cells[0].focus(); return; }
     close();
+    if (mode === 'project') { startEdit(res.data, pin); return; }
     if (mode === 'delete') detail.p.comment_count = Math.max(0, detail.p.comment_count - 1);
     toast(mode === 'edit' ? '댓글을 고쳤어요.' : '댓글을 지웠어요.');
     loadComments();
   };
 }
 
-// ---------------------------------------------------------------- 계획서 올리기
-const U = { step: 1, code: '', info: null, team: '', members: [], type: null, images: [], busy: false };
+// ---------------------------------------------------------------- 계획서 올리기 / 고치기
 // images: [{ url } 이미 올린 것 | { file, preview } 새로 고른 것]
+const U = { step: 1, editId: null, pin: '', center: '', team: '', members: [], type: null, images: [], busy: false, savedId: null, first: true };
 
-function resetUpload() {
+function resetUpload(keepCenter) {
   U.images.forEach((im) => im.preview && URL.revokeObjectURL(im.preview));
-  Object.assign(U, { step: 1, code: '', info: null, team: '', members: [], type: null, images: [], busy: false });
+  const center = keepCenter ? U.center : (JSON.parse(localStorage.getItem('palette-me') || '{}').center || '');
+  Object.assign(U, { step: 1, editId: null, pin: keepCenter ? U.pin : '', center, team: '', members: ['', ''], type: null, images: [], busy: false, savedId: null, first: true });
+}
+
+let pendingEdit = null;
+function startEdit(data, pin) {
+  pendingEdit = { data, pin };
+  location.hash = '#/edit';
 }
 
 function renderUpload() {
-  document.title = '계획서 올리기 · 팔레트 전시관';
+  const editing = !!U.editId;
+  document.title = `${editing ? '계획서 고치기' : '계획서 올리기'} · 팔레트 전시관`;
   if (!S.open) {
     app.innerHTML = `<section class="empty">${motif(168)}<h2>지금은 운영 기간이 아니에요</h2>
       <p>${S.settings ? `${fmtDate(S.settings.open_from)} ~ ${fmtDate(S.settings.open_to)}에 올릴 수 있어요.` : ''}</p>
       <a class="pl-btn pl-btn--secondary" href="#/">전시관 구경하기</a></section>`;
     return;
   }
-  const titles = { 1: '업로드 코드를 넣어 주세요', 2: '계획서 정보를 채워 주세요', 3: '전시관에 걸렸어요' };
-  const editing = U.info && U.info.submitted;
+  const title = U.step === 1 ? (editing ? '계획서를 고쳐요' : '계획서 정보를 채워 주세요') : '전시관에 걸렸어요';
   app.innerHTML = `
     <div class="up">
       <div class="up__top">
-        <div class="step" aria-label="3단계 중 ${U.step}단계">${[1, 2, 3].map((n) => `<i class="${n <= U.step ? 'on' : ''}"></i>`).join('')}<span style="margin-left:6px">STEP ${U.step}</span></div>
-        <h1>${titles[U.step]} ${U.step === 2 && editing ? '<span class="edit-badge">수정 모드</span>' : ''}</h1>
-        <span class="pl-field__hint" id="upHint"></span>
+        <div class="step" aria-label="2단계 중 ${U.step}단계">${[1, 2].map((n) => `<i class="${n <= U.step ? 'on' : ''}"></i>`).join('')}<span style="margin-left:6px">STEP ${U.step}</span></div>
+        <h1>${title} ${U.step === 1 && editing ? '<span class="edit-badge">수정 모드</span>' : ''}</h1>
+        <span class="pl-field__hint">${U.step === 1
+          ? (editing ? '고칠 곳만 바꾸고 아래 [고친 내용 저장]을 눌러요.' : '다 채우면 아래 [올리기]를 눌러요.')
+          : '다른 팀 계획서도 구경하고 응원해 볼까요?'}</span>
       </div>
       <div id="upBody"></div>
     </div>`;
-  const hint = app.querySelector('#upHint');
-  if (U.step === 1) { hint.textContent = '팀마다 받은 6자리 코드를 넣어 주세요.'; stepCode(); }
-  if (U.step === 2) { hint.textContent = editing ? '이미 올린 계획서예요. 고칠 곳만 바꾸고 저장해요.' : '다 채우면 아래 [올리기]를 눌러요.'; stepForm(); }
-  if (U.step === 3) { hint.textContent = '다른 팀 계획서도 구경하고 응원해 볼까요?'; stepDone(); }
-}
-
-function stepCode() {
-  const body = app.querySelector('#upBody');
-  body.innerHTML = `
-    <form id="codeForm" novalidate>
-      <div class="up__body up__body--center">
-        <span class="pl-field__label" id="codeL">업로드 코드 6자리</span>
-        <div class="pl-code" role="group" aria-labelledby="codeL">
-          ${[1, 2, 3, 4, 5, 6].map((i) => `<input maxlength="1" aria-label="코드 ${i}번째" autocomplete="off" autocapitalize="characters" spellcheck="false">`).join('')}
-        </div>
-        <span class="pl-field__error" id="codeErr" hidden></span>
-        <span class="pl-field__hint">코드는 센터 선생님께 받을 수 있어요. 이미 올린 팀도 같은 코드로 고칠 수 있어요.</span>
-      </div>
-      <div class="up__foot"><a class="pl-btn pl-btn--secondary" href="#/">취소</a><button class="pl-btn pl-btn--primary" type="submit" id="codeGo">다음</button></div>
-    </form>`;
-  const cells = [...body.querySelectorAll('.pl-code input')];
-  const fill = (s, from) => {
-    s.toUpperCase().replace(/[^A-Z0-9]/g, '').split('').forEach((ch, k) => { if (cells[from + k]) cells[from + k].value = ch; });
-    const next = cells.find((c) => !c.value); (next || cells[5]).focus();
-  };
-  cells.forEach((inp, i) => {
-    inp.addEventListener('input', () => { const v = inp.value; inp.value = ''; fill(v, i); });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Backspace' && !inp.value && cells[i - 1]) { cells[i - 1].value = ''; cells[i - 1].focus(); e.preventDefault(); } });
-    inp.addEventListener('paste', (e) => { e.preventDefault(); fill(e.clipboardData.getData('text'), i); });
-  });
-  if (U.code) fill(U.code, 0); else cells[0].focus();
-  body.querySelector('#codeForm').onsubmit = async (e) => {
-    e.preventDefault();
-    const code = cells.map((c) => c.value).join('');
-    const err = body.querySelector('#codeErr');
-    if (code.length !== 6) { err.textContent = '6자리를 모두 넣어 주세요.'; err.hidden = false; return; }
-    const go = body.querySelector('#codeGo'); go.disabled = true;
-    const { data, error } = await sb.rpc('get_upload', { p_code: code });
-    go.disabled = false;
-    if (error) { err.textContent = errMsg(error); err.hidden = false; return; }
-    U.code = code; U.info = data;
-    U.team = data.team_name || '';
-    U.members = data.members && data.members.length ? [...data.members] : ['', ''];
-    U.type = data.type;
-    U.images = (data.images || []).map((url) => ({ url }));
-    U.step = 2; renderUpload();
-  };
+  if (U.step === 1) stepForm(); else stepDone();
 }
 
 function stepForm() {
+  const editing = !!U.editId;
   const body = app.querySelector('#upBody');
   body.innerHTML = `
     <form id="upForm" novalidate>
       <div class="up__body">
         <div class="pl-field">
-          <label class="pl-field__label" for="upCenter">${ICON.lock} 센터명</label>
-          <input class="pl-input" id="upCenter" value="${esc(U.info.center_name)}" readonly>
-          <span class="pl-field__hint">업로드 코드에 따라 자동으로 채워져요. 바꿀 수 없어요.</span>
+          <label class="pl-field__label" for="upCenter">센터</label>
+          <select class="pl-select" id="upCenter">
+            <option value="">센터 고르기</option>
+            ${S.centers.map((c) => `<option value="${c.id}" ${String(U.center) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
+          </select>
         </div>
         <div class="pl-field">
           <label class="pl-field__label" for="upTeam">팀명</label>
@@ -489,17 +464,25 @@ function stepForm() {
         <div class="pl-field">
           <span class="pl-field__label">계획서 이미지 <span style="color:var(--ink-muted);font-weight:600">(1~2장)</span></span>
           <div class="iu" id="iu"></div>
-          <input type="file" id="file" accept="image/jpeg,image/png,image/webp" hidden>
+          <input type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
+        ${editing ? '' : `
+        <div class="pl-field">
+          <label class="pl-field__label" for="upPin">수정 비밀번호 4자리</label>
+          <input class="pl-input" id="upPin" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="예: 1234" style="max-width:220px" value="${esc(U.pin)}">
+          <span class="pl-field__hint">나중에 계획서를 고칠 때 써요. 잊지 않게 메모해 두세요.</span>
+        </div>`}
         <span class="pl-field__error" id="upErr" hidden></span>
       </div>
       <div class="up__foot">
-        <button type="button" class="pl-btn pl-btn--secondary" id="upBack">이전</button>
-        <button type="submit" class="pl-btn pl-btn--primary" id="upGo">${U.info.submitted ? '고친 내용 저장' : '올리기'}</button>
+        <a class="pl-btn pl-btn--secondary" href="${editing ? `#/p/${U.editId}` : '#/'}">취소</a>
+        <button type="submit" class="pl-btn pl-btn--primary" id="upGo">${editing ? '고친 내용 저장' : '올리기'}</button>
       </div>
     </form>`;
   const $ = (s) => body.querySelector(s);
+  $('#upCenter').onchange = (e) => { U.center = e.target.value; };
   $('#upTeam').oninput = (e) => { U.team = e.target.value; };
+  if ($('#upPin')) $('#upPin').oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); U.pin = e.target.value; };
 
   const drawMembers = () => {
     const ml = $('#ml');
@@ -521,13 +504,15 @@ function stepForm() {
   };
 
   const fileInp = $('#file');
-  const addFile = (f) => {
-    if (!f || !/^image\//.test(f.type)) { toast('사진 파일(JPG, PNG)만 올릴 수 있어요.'); return; }
-    if (U.images.length >= 2) return;
-    U.images.push({ file: f, preview: URL.createObjectURL(f) });
+  const addFiles = (files) => {
+    [...files].forEach((f) => {
+      if (U.images.length >= 2) return;
+      if (!/^image\//.test(f.type)) { toast('사진 파일(JPG, PNG)만 올릴 수 있어요.'); return; }
+      U.images.push({ file: f, preview: URL.createObjectURL(f) });
+    });
     drawImages();
   };
-  fileInp.onchange = () => { addFile(fileInp.files[0]); fileInp.value = ''; };
+  fileInp.onchange = () => { addFiles(fileInp.files); fileInp.value = ''; };
 
   const drawImages = () => {
     const iu = $('#iu');
@@ -542,7 +527,7 @@ function stepForm() {
         </div>
       </figure>`).join('') + (U.images.length < 2 ? `
       <button type="button" class="adder" id="adder">
-        ${ICON.plusBig}<b>${U.images.length ? '2번째 장 추가하기' : '계획서 사진 고르기'}</b>
+        ${ICON.plusBig}<b>${U.images.length ? '2번째 장 추가하기' : '계획서 사진 고르기 (2장까지 한 번에)'}</b>
         <span>사진(JPG, PNG)을 끌어다 놓아도 돼요</span>
       </button>` : '');
     iu.querySelectorAll('[data-mv]').forEach((b) => {
@@ -556,21 +541,21 @@ function stepForm() {
       adder.onclick = () => fileInp.click();
       adder.ondragover = (e) => { e.preventDefault(); adder.classList.add('is-over'); };
       adder.ondragleave = () => adder.classList.remove('is-over');
-      adder.ondrop = (e) => { e.preventDefault(); adder.classList.remove('is-over'); [...e.dataTransfer.files].slice(0, 2 - U.images.length).forEach(addFile); };
+      adder.ondrop = (e) => { e.preventDefault(); adder.classList.remove('is-over'); addFiles(e.dataTransfer.files); };
     }
   };
   drawImages();
 
-  $('#upBack').onclick = () => { U.step = 1; renderUpload(); };
   $('#upForm').onsubmit = async (e) => {
     e.preventDefault();
     if (U.busy) return;
     const err = $('#upErr');
     const fail = (m) => { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: 'center' }); };
+    if (!U.center) return fail('센터를 골라 주세요.');
     if (!U.team.trim()) return fail('팀명을 넣어 주세요.');
-    if (!U.members.some((m) => m.trim())) return fail('팀원 이름을 한 명 이상 넣어 주세요.');
     if (!U.type) return fail('창작 유형을 골라 주세요.');
     if (!U.images.length) return fail('계획서 사진을 1장 이상 올려 주세요.');
+    if (!/^\d{4}$/.test(U.pin)) return fail('수정 비밀번호를 숫자 4자리로 정해 주세요.');
     err.hidden = true;
     const go = $('#upGo'); U.busy = true; go.disabled = true; go.textContent = '올리는 중…';
     try {
@@ -583,19 +568,21 @@ function stepForm() {
         if (up.error) throw up.error;
         urls.push(sb.storage.from('plans').getPublicUrl(path).data.publicUrl);
       }
-      const { data, error } = await sb.rpc('save_project', {
-        p_code: U.code, p_team: U.team.trim(), p_members: U.members, p_type: U.type, p_images: urls,
-      });
+      const args = { p_center: Number(U.center), p_team: U.team.trim(), p_members: U.members, p_type: U.type, p_images: urls };
+      const { data, error } = editing
+        ? await sb.rpc('update_project', { p_id: U.editId, p_pin: U.pin, ...args })
+        : await sb.rpc('create_project', { ...args, p_pin: U.pin });
       if (error) throw error;
-      U.info.id = data.id; U.info.first = data.first_time;
+      U.savedId = data.id; U.first = data.first_time;
+      localStorage.setItem('palette-me', JSON.stringify({ ...JSON.parse(localStorage.getItem('palette-me') || '{}'), center: U.center }));
       // 처음 올렸을 때만 AI 응원봇을 깨운다 (기다리지 않음)
       if (data.first_time) sb.functions.invoke('cheer-bot', { body: { project_id: data.id } }).catch(() => {});
       await loadProjects();
-      U.step = 3; renderUpload();
+      U.step = 2; renderUpload(); window.scrollTo(0, 0);
     } catch (ex) {
       fail(errMsg(ex));
     } finally {
-      U.busy = false; go.disabled = false; go.textContent = U.info.submitted ? '고친 내용 저장' : '올리기';
+      U.busy = false; go.disabled = false; go.textContent = editing ? '고친 내용 저장' : '올리기';
     }
   };
 }
@@ -605,11 +592,16 @@ function stepDone() {
   body.innerHTML = `
     <div class="done">
       ${motif(168)}
-      <p class="done__big">${U.info.first ? '올리기 완료!' : '저장 완료!'}</p>
-      <p>${U.info.first ? 'AI 응원봇이 곧 첫 댓글을 남길 거예요.' : '고친 내용이 전시관에 바로 보여요.'}</p>
-      <a class="pl-btn pl-btn--primary" href="#/p/${U.info.id}">내 계획서 보러 가기</a>
+      <p class="done__big">${U.first ? '올리기 완료!' : '저장 완료!'}</p>
+      <p>${U.first ? 'AI 응원봇이 곧 첫 댓글을 남길 거예요.' : '고친 내용이 전시관에 바로 보여요.'}</p>
+      <a class="pl-btn pl-btn--primary" href="#/p/${U.savedId}">계획서 보러 가기</a>
     </div>
-    <div class="up__foot"><a class="pl-btn pl-btn--secondary" href="#/">전시관으로</a></div>`;
+    <div class="up__foot">
+      <a class="pl-btn pl-btn--secondary" href="#/">전시관으로</a>
+      ${U.first ? '<button class="pl-btn pl-btn--secondary" id="again">다른 팀 이어서 올리기</button>' : ''}
+    </div>`;
+  const again = body.querySelector('#again');
+  if (again) again.onclick = () => { resetUpload(true); renderUpload(); window.scrollTo(0, 0); };
 }
 
 // ---------------------------------------------------------------- 길 찾기
@@ -617,9 +609,18 @@ let lastBase = null;
 async function route() {
   const h = location.hash || '#/';
   const m = h.match(/^#\/p\/([0-9a-f-]{36})$/);
-  if (h === '#/upload') {
+  if (h === '#/upload' || h === '#/edit') {
     closeModal();
-    if (lastBase !== 'upload') resetUpload();
+    if (h === '#/edit') {
+      if (!pendingEdit) { location.replace('#/'); return; }
+      const { data, pin } = pendingEdit; pendingEdit = null;
+      resetUpload();
+      Object.assign(U, {
+        editId: data.id, pin, center: String(data.center_id), team: data.team_name || '',
+        members: data.members && data.members.length ? [...data.members] : [''], type: data.type,
+        images: (data.images || []).map((url) => ({ url })),
+      });
+    } else if (lastBase !== 'upload' || U.editId) resetUpload();
     lastBase = 'upload';
     renderUpload();
     window.scrollTo(0, 0);
