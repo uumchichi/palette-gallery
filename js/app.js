@@ -19,6 +19,8 @@ function clientId() {
   return id;
 }
 const centerName = (id) => (S.centers.find((c) => c.id === id) || {}).name || '';
+const projTitle = (p) => p.project_name || p.team_name;
+const whoLine = (p) => [centerName(p.center_id), p.project_name ? p.team_name : ''].filter(Boolean).join(' · ');
 
 // ---------------------------------------------------------------- 데이터
 async function loadBase() {
@@ -43,7 +45,7 @@ async function loadBase() {
 
 async function loadProjects() {
   const { data, error } = await sb.from('projects')
-    .select('id,center_id,team_name,members,type,images,submitted_at,updated_at,cheer_count,comment_count')
+    .select('id,center_id,project_name,team_name,members,type,images,submitted_at,updated_at,cheer_count,comment_count')
     .order('submitted_at', { ascending: false });
   if (error) throw error;
   S.projects = data;
@@ -108,11 +110,11 @@ function drawGrid() {
   out.innerHTML = `<div class="pl-grid">${list.map((p) => `
     <a class="pl-card" data-type="${p.type}" href="#/p/${p.id}">
       <div class="pl-card__thumb">${p.images[0]
-        ? `<img src="${esc(p.images[0])}" alt="" loading="lazy">` : sheet(p.team_name)}</div>
+        ? `<img src="${esc(p.images[0])}" alt="" loading="lazy">` : sheet(projTitle(p))}</div>
       <div class="pl-card__body">
         <div><span class="pl-badge" data-type="${p.type}">${TYPES[p.type]}</span></div>
-        <h2 class="pl-card__team">${esc(p.team_name)}</h2>
-        <p class="pl-card__center">${esc(centerName(p.center_id))}</p>
+        <h2 class="pl-card__team">${esc(projTitle(p))}</h2>
+        <p class="pl-card__center">${esc(whoLine(p))}</p>
         <div class="pl-card__meta">
           <span aria-label="공감 ${p.cheer_count}">${ICON.heartRed}${p.cheer_count}</span>
           <span aria-label="댓글 ${p.comment_count}">${ICON.bubble}${p.comment_count}</span>
@@ -135,7 +137,7 @@ async function openDetail(id) {
   let p = S.projects.find((x) => x.id === id);
   if (!p) {
     const { data } = await sb.from('projects')
-      .select('id,center_id,team_name,members,type,images,submitted_at,updated_at,cheer_count,comment_count')
+      .select('id,center_id,project_name,team_name,members,type,images,submitted_at,updated_at,cheer_count,comment_count')
       .eq('id', id).maybeSingle();
     if (!data) { toast('계획서를 찾을 수 없어요.'); location.hash = '#/'; return; }
     p = data;
@@ -143,7 +145,7 @@ async function openDetail(id) {
   if (detail && detail.poll) clearTimeout(detail.poll);
   detail = { p, page: 0, comments: null, tries: 0 };
   document.body.style.overflow = 'hidden';
-  document.title = `${p.team_name} · 팔레트 전시관`;
+  document.title = `${projTitle(p)} · 팔레트 전시관`;
   drawDetail();
   loadComments();
 }
@@ -189,8 +191,8 @@ function drawDetail() {
         <div class="dp__info">
           <div class="dp__head">
             <div><span class="pl-badge" data-type="${p.type}">${TYPES[p.type]}</span></div>
-            <h2 class="dp__team" id="dpTeam">${esc(p.team_name)}</h2>
-            <p class="dp__center">${esc(centerName(p.center_id))}</p>
+            <h2 class="dp__team" id="dpTeam">${esc(projTitle(p))}</h2>
+            <p class="dp__center">${esc(whoLine(p))}</p>
             ${p.members.length ? `<ul class="dp__members" aria-label="팀원">${p.members.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}
             <div style="display:flex;gap:var(--space-2);align-items:center;flex-wrap:wrap">
               <button class="pl-cheer" aria-pressed="${cheered}" id="cheer" ${S.open ? '' : 'disabled'}>
@@ -213,7 +215,7 @@ function drawDetail() {
   </div>`;
   const $ = (s) => modalRoot.querySelector(s);
   const show = () => {
-    $('#page').innerHTML = n ? `<img src="${esc(p.images[detail.page])}" alt="${esc(p.team_name)} 계획서 ${detail.page + 1}장">` : sheet(p.team_name);
+    $('#page').innerHTML = n ? `<img src="${esc(p.images[detail.page])}" alt="${esc(projTitle(p))} 계획서 ${detail.page + 1}장">` : sheet(projTitle(p));
     $('#cnt').textContent = `${detail.page + 1} / ${Math.max(n, 1)}`;
     modalRoot.querySelectorAll('#dots i').forEach((d, k) => d.classList.toggle('on', k === detail.page));
     $('#prev').disabled = detail.page === 0;
@@ -395,12 +397,12 @@ function pinDialog(mode, c) {
 
 // ---------------------------------------------------------------- 계획서 올리기 / 고치기
 // images: [{ url } 이미 올린 것 | { file, preview } 새로 고른 것]
-const U = { step: 1, editId: null, pin: '', center: '', team: '', members: [], type: null, images: [], busy: false, savedId: null, first: true };
+const U = { step: 1, editId: null, pin: '', center: '', project: '', team: '', members: [], type: null, images: [], busy: false, savedId: null, first: true };
 
 function resetUpload(keepCenter) {
   U.images.forEach((im) => im.preview && URL.revokeObjectURL(im.preview));
   const center = keepCenter ? U.center : (JSON.parse(localStorage.getItem('palette-me') || '{}').center || '');
-  Object.assign(U, { step: 1, editId: null, pin: keepCenter ? U.pin : '', center, team: '', members: ['', ''], type: null, images: [], busy: false, savedId: null, first: true });
+  Object.assign(U, { step: 1, editId: null, pin: keepCenter ? U.pin : '', center, project: '', team: '', members: ['', ''], type: null, images: [], busy: false, savedId: null, first: true });
 }
 
 let pendingEdit = null;
@@ -447,6 +449,10 @@ function stepForm() {
           </select>
         </div>
         <div class="pl-field">
+          <label class="pl-field__label" for="upProj">프로젝트명</label>
+          <input class="pl-input" id="upProj" value="${esc(U.project)}" maxlength="40" placeholder="우리 프로젝트 이름">
+        </div>
+        <div class="pl-field">
           <label class="pl-field__label" for="upTeam">팀명</label>
           <input class="pl-input" id="upTeam" value="${esc(U.team)}" maxlength="20" placeholder="우리 팀 이름">
         </div>
@@ -462,8 +468,8 @@ function stepForm() {
           </div>
         </div>
         <div class="pl-field">
-          <span class="pl-field__label">계획서 이미지 <span style="color:var(--ink-muted);font-weight:600">(1~2장)</span></span>
-          <div class="iu" id="iu"></div>
+          <span class="pl-field__label">계획서 이미지 <span style="color:var(--ink-muted);font-weight:600">(1~3장)</span></span>
+          <div class="iu" id="iu" style="grid-template-columns:repeat(auto-fill,minmax(200px,1fr))"></div>
           <input type="file" id="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
         </div>
         ${editing ? '' : `
@@ -482,6 +488,7 @@ function stepForm() {
   const $ = (s) => body.querySelector(s);
   $('#upCenter').onchange = (e) => { U.center = e.target.value; };
   $('#upTeam').oninput = (e) => { U.team = e.target.value; };
+  $('#upProj').oninput = (e) => { U.project = e.target.value; };
   if ($('#upPin')) $('#upPin').oninput = (e) => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); U.pin = e.target.value; };
 
   const drawMembers = () => {
@@ -506,7 +513,7 @@ function stepForm() {
   const fileInp = $('#file');
   const addFiles = (files) => {
     [...files].forEach((f) => {
-      if (U.images.length >= 2) return;
+      if (U.images.length >= 3) return;
       if (!/^image\//.test(f.type)) { toast('사진 파일(JPG, PNG)만 올릴 수 있어요.'); return; }
       U.images.push({ file: f, preview: URL.createObjectURL(f) });
     });
@@ -525,9 +532,9 @@ function stepForm() {
           <button type="button" data-mv="${i}" data-d="1" ${i === U.images.length - 1 ? 'disabled' : ''}>뒤로 ▶</button>
           <button type="button" class="del" data-rm="${i}">빼기</button>
         </div>
-      </figure>`).join('') + (U.images.length < 2 ? `
+      </figure>`).join('') + (U.images.length < 3 ? `
       <button type="button" class="adder" id="adder">
-        ${ICON.plusBig}<b>${U.images.length ? '2번째 장 추가하기' : '계획서 사진 고르기 (2장까지 한 번에)'}</b>
+        ${ICON.plusBig}<b>${U.images.length ? `${U.images.length + 1}번째 장 추가하기` : '계획서 사진 고르기 (3장까지 한 번에)'}</b>
         <span>사진(JPG, PNG)을 끌어다 놓아도 돼요</span>
       </button>` : '');
     iu.querySelectorAll('[data-mv]').forEach((b) => {
@@ -552,6 +559,7 @@ function stepForm() {
     const err = $('#upErr');
     const fail = (m) => { err.textContent = m; err.hidden = false; err.scrollIntoView({ block: 'center' }); };
     if (!U.center) return fail('센터를 골라 주세요.');
+    if (!U.project.trim()) return fail('프로젝트명을 넣어 주세요.');
     if (!U.team.trim()) return fail('팀명을 넣어 주세요.');
     if (!U.type) return fail('창작 유형을 골라 주세요.');
     if (!U.images.length) return fail('계획서 사진을 1장 이상 올려 주세요.');
@@ -568,7 +576,7 @@ function stepForm() {
         if (up.error) throw up.error;
         urls.push(sb.storage.from('plans').getPublicUrl(path).data.publicUrl);
       }
-      const args = { p_center: Number(U.center), p_team: U.team.trim(), p_members: U.members, p_type: U.type, p_images: urls };
+      const args = { p_center: Number(U.center), p_project: U.project.trim(), p_team: U.team.trim(), p_members: U.members, p_type: U.type, p_images: urls };
       const { data, error } = editing
         ? await sb.rpc('update_project', { p_id: U.editId, p_pin: U.pin, ...args })
         : await sb.rpc('create_project', { ...args, p_pin: U.pin });
@@ -616,7 +624,7 @@ async function route() {
       const { data, pin } = pendingEdit; pendingEdit = null;
       resetUpload();
       Object.assign(U, {
-        editId: data.id, pin, center: String(data.center_id), team: data.team_name || '',
+        editId: data.id, pin, center: String(data.center_id), project: data.project_name || '', team: data.team_name || '',
         members: data.members && data.members.length ? [...data.members] : [''], type: data.type,
         images: (data.images || []).map((url) => ({ url })),
       });
