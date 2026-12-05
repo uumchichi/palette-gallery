@@ -1,0 +1,18 @@
+/* PALETTE tokens as CSS variables (from the PALETTE design system's tokens.json) */
+:root {
+  --palette-yellow: #ffd200; --palette-red: #ff3d00; --palette-green: #33dd33;
+  --palette-sky: #1ed6e6; --palette-pink: #f9a8e0; --palette-blue: #2b3be0;
+  --type-video: var(--palette-red); --type-music: var(--palette-pink); --type-item: var(--palette-yellow);
+  --type-board: var(--palette-green); --type-digital: var(--palette-sky);
+  --accent: var(--palette-blue); --accent-press: #1a27a8; --on-accent: #ffffff;
+  --surface: #ffffff; --surface-sunken: #f5f5f3; --ink: #111111; --ink-muted: #555555;
+  --line-soft: #d6d6d2; --control-border: #111111; --disabled: #8a8a86;
+  --danger-ink: #c42b00; --success-ink: #1b7a1b; --scrim: rgba(17, 17, 17, 0.6);
+  --font-sans: Pretendard, "Pretendard Variable", -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+  --control-height: 52px; --control-height-sm: 44px;
+  --radius-none: 0;
+  --border-hair: 2px; --border-bold: 4px; --border-heavy: 6px;
+  --overlap: 12px;
+  --shadow-none: none; --shadow-block: 8px 8px 0 0 #111111;
+}
